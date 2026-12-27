@@ -14,27 +14,11 @@ description: "Add or change a Telkey endpoint: the wire operation in the dkey-cl
 
 ## Gem operation
 
-```ruby
-module Dkey
-  module AccessGrants
-    class Create
-      include Dkey::Operation
+Follow [AccessGrants::Create](../../../lib/dkey/access_grants/create.rb) for validation, request construction
+and extracting `data[:link]` from the Telkey response envelope.
 
-      # @rbs (attributes: ::Hash[::Symbol, untyped]) -> Dry::Monads::Result[::Hash[::Symbol, untyped]]
-      def call(attributes:)
-        argument! 'Access ID is required.' if attributes[:access_id].blank?
-
-        body = Dkey.request(:put, 'lock/codecard', params: payload(attributes))
-
-        Success(external_id: codecard_id(body), metadata: { raw: body })
-      end
-    end
-  end
-end
-```
-
-- `#call` returns a `Dry::Monads::Result` and never raises; `#call!` unwraps and raises. Invoke with a fresh
-  instance: `Op.new.call(...)` / `Op.new.call!(...)`.
+- Invoke a fresh instance. `Op.new.call(...)` returns a `Dry::Monads::Result`; `Op.new.call!(...)` raises on
+  failure and returns the `Success` otherwise. Use `.value!` to extract its value.
 - Validate arguments up front with `argument!`, one guard per line, before any network call. A refusal is a
   sentence the host can show as it is.
 - `Dkey.request` owns the Faraday connection, retries, the `X-User-Id`/`X-Auth-Token` headers and the `ApiError`
@@ -43,61 +27,21 @@ end
 - Auth tokens persist through the injected token store (`read` / `save(access_token:, expires_at:)`); a new call
   that needs auth goes through `Dkey.request` and never mints a token itself.
 - Normalize the response inside the operation (snake_case keys; kinds from the `Dkey::AccessGrants` constants) so
-  the host reads one shape. Keep the raw wire body under `metadata[:raw]` when the host needs the rest of it (the
-  codecard share link is the example).
+  the host reads one shape. For codecards, `metadata[:raw]` holds the `data` hash, not the whole response.
 - A non-idempotent write sends once: the retry middleware never retries `post` or `put`. After a failed write,
-  `ApiError#unapplied?` separates "did not land" from "delivery unknown". The host records an explicit state and
-  reconciles by exact provider identity before retrying.
+  `ApiError#unapplied?` separates "did not land" from "delivery unknown". The host must track ambiguous
+  attempts; there is no grant list to query and a repeated create risks issuing a second card.
 - Declare the public API in `sig/dkey.rbs`.
 
 ## Spec
 
-```ruby
-RSpec.describe Dkey::AccessGrants::Create do
-  let(:result) { described_class.new.call(**args) }
-
-  let(:args) { { attributes: } }
-  let(:attributes) { { kind: 'tca', access_id:, start_date:, end_date: } }
-
-  context 'with valid arguments', vcr: { cassette_name: 'access_grants/create' } do
-    it_behaves_like 'successful call', value: {
-      external_id: '00001111222233334444555566667777',
-      metadata: { raw: { link: 'https://test.telkey.com/a/00001111222233334444555566667777' } }
-    }
-  end
-
-  context 'when the connection fails during creation' do
-    let(:endpoint) { 'https://test.telkey.com/api/v2/lock/codecard' }
-    let(:message) { 'creation connection failed' }
-
-    before do
-      stub_request(:put, endpoint).to_raise(Faraday::ConnectionFailed.new(message))
-
-      result
-    end
-
-    it_behaves_like 'failed call', failure_class: Faraday::ConnectionFailed
-
-    it 'does not retry the codecard creation' do
-      expect(WebMock).to have_requested(:put, endpoint).once
-    end
-  end
-
-  context 'with invalid arguments' do
-    context 'when the access_id is blank' do
-      let(:attributes) { super().merge(access_id: nil) }
-      let(:message) { 'Access ID is required.' }
-
-      it_behaves_like 'failed call', failure_class: Dkey::ArgumentError
-    end
-  end
-end
-```
+Use the [creation spec](../../../spec/dkey/access_grants/create_spec.rb) for cassette-matching dates, label
+and serial, the exact return shape and a WebMock timeout that verifies the PUT was sent once.
 
 - Stack: RSpec + VCR + WebMock, offline. Mirror the source tree: `spec/dkey/<resource>/<action>_spec.rb`,
-  cassettes in `spec/fixtures/cassettes/<wire-name>/...`.
+  cassettes in `spec/fixtures/cassettes/<resource>/<action>.yml`.
 - Cover blank-argument refusals, the happy path against a cassette or an exact WebMock stub (status, body and
-  content type mirror the transport) and the absence of retries on a write. Status refusals and `unapplied?` are
+  content type mirror the transport) and the absence of retries on POST and PUT. Status refusals and `unapplied?` are
   covered once in `spec/dkey_spec.rb`; an operation spec does not repeat them.
 - Cassette recording makes live Telkey calls and needs the owner's go-ahead first. An unmatched
   VCR interaction is evidence of request drift until a comparison of method, path, query, body and response
@@ -109,6 +53,6 @@ end
 ## Verify
 
 ```bash
-bundle exec rspec spec/dkey/<resource>/<action>_spec.rb
+bundle exec rspec spec/dkey/access_grants/create_spec.rb  # substitute the changed operation's spec
 bundle exec rake   # spec + rubocop
 ```

@@ -2,8 +2,8 @@
 
 A Ruby client for the [Telkey (dKey) API](https://manager.telkey.com/api/v2/). Each endpoint is one operation class
 that returns a [dry-monads](https://dry-rb.org/gems/dry-monads/) `Result`. The gem handles authentication, retries
-and response normalization. It does not depend on Rails, only on ActiveSupport and Faraday. Your app supplies the
-account credentials, the unit id and the auth-token store.
+and response normalization. Your app supplies the account credentials and unit ID and keeps the issued codecards.
+The gem includes an in-memory login token store and does not require Rails.
 
 [Guestit](https://guestit.se) built it and runs it in production.
 
@@ -16,16 +16,19 @@ Requires Ruby 4.0 or later.
 gem 'dkey-client'
 ```
 
-Bundler loads it for you. Outside Bundler, `require 'dkey'`.
+Run `bundle install`. If your app does not use `Bundler.require`, load the client with `require 'dkey'`.
 
 ## Configuration
+
+Configure the client once before the first request. The default URL is **production**. This example selects
+Telkey's test service explicitly; it still makes real requests. Use credentials for the selected environment.
 
 ```ruby
 Dkey.configure do |config|
   config.client_id   = ENV.fetch('TELKEY_CLIENT_ID') # the api_key; doubles as the X-User-Id header
   config.secret      = ENV.fetch('TELKEY_SECRET')    # the api_secret
   config.unit_id     = ENV.fetch('TELKEY_UNIT_ID')
-  config.token_store = MyTokenStore.new              # optional, defaults to Dkey::MemoryTokenStore
+  config.base_url    = 'https://test.telkey.com/api/v2/'
 end
 ```
 
@@ -45,9 +48,11 @@ hours and then logs in again. Every authenticated call sends `X-User-Id` (the cl
 minted token); `AccessTokens::Upsert` reads the store first and only logs in when the stored token is missing or
 expired.
 
-A token store answers `read` (the token or `nil`) and `save(access_token:, expires_at:)`; a token responds to
-`access_token` and `expired?`. The default `Dkey::MemoryTokenStore` keeps the token per process — inject a real
-store to share it across processes or survive deploys.
+The default [Dkey::MemoryTokenStore](lib/dkey/memory_token_store.rb) keeps one token per process. To share
+a login across processes, set `config.token_store` to a store scoped to the account and environment.
+`read` must return `nil` for an expired or missing token: `AccessTokens::Upsert` trusts any token it gets.
+`save(access_token:, expires_at:)` must persist **and return** the token object. Both methods return tokens
+that respond to `access_token`.
 
 ## Usage
 
@@ -63,34 +68,43 @@ else
 end
 ```
 
-`call` never raises. It returns `Success(value)` or `Failure(error)`. `call!` returns the `Success` and raises the
-error where `call` would return a `Failure`. Response bodies come back as hashes with symbol keys.
+`call` returns `Success(value)` or `Failure(error)`. `call!` raises the underlying error on failure but still
+returns a `Success` on success. Use `call!.value!` to get the value directly.
 
 The gem covers codecards (`AccessGrants::Create`, `AccessGrants::Delete`), the unit's locks (`Locks::Index`) and
-the login (`AccessTokens::Upsert`, which the client calls for you). [CHANGELOG.md](CHANGELOG.md) lists every
-operation.
+the login (`AccessTokens::Upsert`, which the client calls for you).
 
 ### Grants and locks
 
 A grant is a codecard: a time-bound guest link for one lock. Telkey has no reusable keys and no permanent grants,
 so only the time-controlled kind (`kind: 'tca'`) is supported, always with a validity window; anything else is
-refused before any request:
+refused before any request. This example **issues a codecard**. Set `TELKEY_LOCK_SERIAL` to the chosen
+lock's `external_id` from `Locks::Index`:
 
 ```ruby
-Dkey::AccessGrants::Create.new.call(
+start_date = Time.now.utc + 1.hour
+grant = Dkey::AccessGrants::Create.new.call!(
   attributes: {
-    access_id: 'A1B2C3', # the lock's serial number
+    access_id: ENV.fetch('TELKEY_LOCK_SERIAL'),
     kind: 'tca',
     label: 'Guest',
-    start_date: Time.utc(2026, 11, 10),
-    end_date: Time.utc(2026, 11, 12)
+    start_date: start_date,
+    end_date: start_date + 2.days
   }
+).value!
+```
+
+Save `grant.fetch(:external_id)` and `grant.dig(:metadata, :raw, :link)` securely. The provider returns a
+share link (`https://…/a/<token>`); the gem extracts its token as the **codecard ID**, not the lock serial.
+Telkey has no grant list or webhook to recover it later. To deactivate that card:
+
+```ruby
+Dkey::AccessGrants::Delete.new.call(
+  attributes: { external_id: grant.fetch(:external_id), kind: 'tca' }
 )
 ```
 
-`Create` returns only a share link (`https://…/a/<token>`); the token is the codecard id the `Delete` call
-deactivates, and the full link rides along in `metadata[:raw]` for the guest. Deactivation is idempotent:
-re-revoking an already-deactivated codecard still returns 200, while an unknown id answers 403.
+Deactivation is idempotent: an already-deactivated card still returns 200, while an unknown ID answers 403.
 
 `Locks::Index` returns every lock of the configured unit in one call — Telkey has no filters and no paging. The
 wire reports no connectivity or battery level, so a listed lock reads as `online` with a blank charge, and an
@@ -114,12 +128,12 @@ a connection-level failure only. After a failed write:
 error.is_a?(Dkey::ApiError) && error.unapplied? # the write certainly did not take, so a retry is safe
 ```
 
-Anything else (a server error, a timeout after the request left) leaves delivery unknown: read back before
-retrying.
+A timeout or server error can mean the codecard was issued but the response was lost. Record the attempt as
+unresolved and check with the provider rather than automatically issuing a second card.
 
 ## Type signatures
 
-The gem ships RBS for its public API in `sig/dkey.rbs`. `rbs collection install` picks it up from your
+The gem ships RBS for its public API in [sig/dkey.rbs](sig/dkey.rbs). `rbs collection install` picks it up from your
 `Gemfile.lock`, so Steep sees it with no extra setup.
 
 ## Development
@@ -131,10 +145,10 @@ bundle exec rspec       # specs only
 bundle exec rubocop -A  # autocorrect; review every change
 ```
 
-The specs run offline against recorded VCR cassettes in `spec/fixtures/cassettes`. Recording a new cassette needs
-live credentials for a Telkey account. Scrub the client id, the secret, the unit id and the auth token (the
-spec_helper filters handle all four) and any real lock serials or codecard tokens from the cassette before you
-commit it — this repo is public.
+From the gem checkout, `bundle exec rspec spec/dkey/access_grants/create_spec.rb` exercises codecard creation
+using VCR and WebMock without real credentials. Recording a new cassette needs authorization and live
+credentials. The [VCR filters](spec/spec_helper.rb) match the configured test values only. Scrub the client
+ID, secret, unit ID, auth token, lock serials and codecard links before committing — this repo is public.
 
 ## Releasing
 

@@ -14,7 +14,10 @@ This gem is its wire client; the host app maps the results onto its own models.
   `X-User-Id` (the api key — Telkey identifies the account by it) and `X-Auth-Token`. The login response carries
   no expiry; the gem holds a token for 12 hours and re-logs in, persisting through the injected token store. A
   token reaches a live account: a call with real credentials reads and writes real codecards.
-- The base URL differs per environment: `https://test.telkey.com/api/v2/` vs `https://manager.telkey.com/api/v2/`.
+- The gem defaults to production (`https://manager.telkey.com/api/v2/`). Set `config.base_url` before the
+  first request for test (`https://test.telkey.com/api/v2/`): `Dkey.connection` caches the Faraday client.
+- The store owns expiry. `AccessTokens::Upsert` accepts any token returned by `read`; return `nil` to log in.
+  `save` must return the new token object, not a database write result.
 - Errors come back as `{ error_code:, error_message:, status: 'error' }`; `Dkey::ApiError` carries the
   `error_message` and the HTTP status.
 - A read retries 429/502/503/504, timeouts and connection-level failures with backoff. A codecard create and the

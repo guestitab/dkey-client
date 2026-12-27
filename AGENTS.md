@@ -9,7 +9,7 @@ the unit id and the auth-token store via `Dkey.configure`. README is the public 
 - `lib/dkey/client.rb` is the module-level wire API: `Dkey.connection`, `Dkey.request`, the retry policy, the
   `X-User-Id`/`X-Auth-Token` auth headers and the `ApiError` wrap. `lib/dkey/memory_token_store.rb` is the default
   per-process auth-token store; `lib/dkey/operation.rb` is the monadic base (`#call` returns a Result, `#call!`
-  unwraps/raises).
+  raises on failure and `#call!.value!` extracts the success value).
 - One operation per file in `lib/dkey/<resource>/<action>.rb`, namespaced `Dkey::<Resource>::<Action>`. The public
   API is declared in `sig/dkey.rbs`.
 
@@ -42,12 +42,12 @@ the unit id and the auth-token store via `Dkey.configure`. README is the public 
 
 ## Testing
 
-- Stack: RSpec + VCR + WebMock, offline against recorded cassettes in `spec/fixtures/cassettes`. A cassette folder
-  keeps the wire name.
+- Stack: RSpec + VCR + WebMock, offline against recorded cassettes in `spec/fixtures/cassettes`. Use the
+  operation's directory name, e.g. `access_grants/create` for `PUT /lock/codecard`.
 - An operation spec sets `let(:result) { described_class.new.call(**args) }` and asserts through the
   `successful call` (`value:`) and `failed call` (`failure_class:`, optional `let(:message)`) shared examples.
-- Configure `Dkey` in the `spec_helper` `before` hook with the cassette-matching test credentials
-  (`[TELKEY_API_KEY]`, `[TELKEY_API_SECRET]`, `[TELKEY_UNIT_ID]`, `[TELKEY_AUTH_TOKEN]`).
+- [spec_helper](spec/spec_helper.rb) selects the test URL and seeds an unexpired fake token for each example.
+  For login tests, supply an empty or expired store so `AccessTokens::Upsert` actually takes the login path.
 - Mirror the source tree: `spec/dkey/<resource>/<action>_spec.rb`.
 - This repo is public: scrub real lock serials, codecard tokens and unit identifiers from a cassette before
   committing it.
