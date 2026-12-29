@@ -1,7 +1,6 @@
 module Dkey
-  # Shared monadic contract for the client operations: #call returns a Result,
-  # #call! unwraps it and raises the underlying failure. An error raised inside
-  # #call becomes Failure(error), mirroring the host's operation base.
+  # #call wraps StandardError in Failure. #call! raises the failure but returns
+  # the Success unchanged; use .value! to extract the value.
   module Operation
     def self.included(base)
       base.include Dry::Monads[:result]

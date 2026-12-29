@@ -4,9 +4,9 @@ module Dkey
   CONNECTION_LEVEL_ERRORS = [Faraday::ConnectionFailed, Faraday::SSLError].freeze #: ::Array[untyped]
 
   # A codecard PUT creates a grant without a provider idempotency key and the
-  # login POST mints a token, so neither ever retries. A read retries a refused
-  # status, a timeout and a connection-level failure. The deactivation PATCH is
-  # idempotent and retries a connection-level failure only.
+  # login POST mints a token, so neither retries. GET retries the statuses below,
+  # timeouts and connection-level failures. The idempotent deactivation PATCH
+  # retries only on connection-level failures.
   RETRY_OPTIONS = {
     max: 3,
     interval: 0.5,

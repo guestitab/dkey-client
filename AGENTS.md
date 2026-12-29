@@ -31,8 +31,8 @@ the unit id and the auth-token store via `Dkey.configure`. README is the public 
 
 - Operations: `Dkey::<Resource>::<Action>`, `include Dkey::Operation`, `def call(...)`, return
   `Dry::Monads::Result`, invoke with a fresh instance (`Op.new.call(...)` / `Op.new.call!(...)`).
-- Validate arguments up front with `argument!` (`argument! 'Access ID is required.'`), one guard per line, before
-  any network call.
+- Validate arguments before any network call, one guard per line (e.g.
+  `argument! 'Access ID is required.' if attributes[:access_id].blank?`).
 - Keep all HTTP and response normalization in `Dkey`'s module functions and the operations; never leak wire
   decisions past the operation boundary.
 - No `Rails`, no app constants: the gem stays framework-free (host injects config). ActiveSupport core extensions
@@ -49,8 +49,8 @@ the unit id and the auth-token store via `Dkey.configure`. README is the public 
 - [spec_helper](spec/spec_helper.rb) selects the test URL and seeds an unexpired fake token for each example.
   For login tests, supply an empty or expired store so `AccessTokens::Upsert` actually takes the login path.
 - Mirror the source tree: `spec/dkey/<resource>/<action>_spec.rb`.
-- This repo is public: scrub real lock serials, codecard tokens and unit identifiers from a cassette before
-  committing it.
+- Recording needs approval, even on Telkey's test service. The VCR filters match test values only. This repo is
+  public: scrub credentials, auth tokens, unit IDs, lock serials and codecard links before committing a cassette.
 
 ## Commits and pull requests
 

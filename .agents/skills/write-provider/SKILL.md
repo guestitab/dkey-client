@@ -40,15 +40,14 @@ and serial, the exact return shape and a WebMock timeout that verifies the PUT w
 
 - Stack: RSpec + VCR + WebMock, offline. Mirror the source tree: `spec/dkey/<resource>/<action>_spec.rb`,
   cassettes in `spec/fixtures/cassettes/<resource>/<action>.yml`.
-- Cover blank-argument refusals, the happy path against a cassette or an exact WebMock stub (status, body and
-  content type mirror the transport) and the absence of retries on POST and PUT. Status refusals and `unapplied?` are
-  covered once in `spec/dkey_spec.rb`; an operation spec does not repeat them.
+- Cover invalid arguments, the happy path against a cassette or an exact WebMock stub (status, body and
+  content type mirror the transport), endpoint-specific failures and the absence of retries on POST and PUT.
+  Keep shared status and `unapplied?` cases in `spec/dkey_spec.rb`.
 - Cassette recording makes live Telkey calls and needs the owner's go-ahead first. An unmatched
   VCR interaction is evidence of request drift until a comparison of method, path, query, body and response
-  envelope explains it. After authorized recording, keep only the interactions the spec uses; the `spec_helper`
-  filters replace the credentials with `[TELKEY_API_KEY]` / `[TELKEY_API_SECRET]` / `[TELKEY_UNIT_ID]` /
-  `[TELKEY_AUTH_TOKEN]`, and scrub any real lock serials or codecard tokens from the cassette before committing —
-  this repo is public.
+  envelope explains it. After authorized recording, keep only the interactions the spec uses. Replace live
+  credentials and identifiers with the placeholders in [spec_helper](../../../spec/spec_helper.rb); its filters
+  match test values only. Check requests and responses for secrets, including minted tokens and codecard links.
 
 ## Verify
 
